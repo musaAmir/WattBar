@@ -451,9 +451,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         // A notification and timer can coincide. Keep at most one sensor read queued.
         guard !isSleeping, !isTerminating, readGate.begin(rereadIfBusy: rereadIfBusy) else { return }
         let generation = acquisitionGeneration
+        let hasBattery = Self.hasBattery
         let maximumGap = max(15, refreshInterval.rawValue * 2.5)
         sensorQueue.async { [weak self] in
-            let reading = SMC.shared.readPowerData()
+            let reading = SMC.shared.readPowerData(hasBattery: hasBattery)
             let observedAt = Date()
             let activity = self?.activityMonitor.sample(at: observedAt)
             DispatchQueue.main.async { [weak self] in

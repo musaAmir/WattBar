@@ -7,12 +7,14 @@ struct PowerReading {
     let batteryPercent: Int?
     let isCharging: Bool?
     let isOnExternalPower: Bool?
+    let adapterInput: Float?
 
     static let unavailable = PowerReading(systemTotal: nil, batteryRate: nil,
-        batteryPercent: nil, isCharging: nil, isOnExternalPower: nil)
+        batteryPercent: nil, isCharging: nil, isOnExternalPower: nil, adapterInput: nil)
 
     static func resolve(system: Double?, battery: Double?, voltageMV: Double?, currentMA: Double?,
-                        percent: Double?, isCharging: Bool?, externalPower: Bool?) -> PowerReading {
+                        percent: Double?, isCharging: Bool?, externalPower: Bool?,
+                        adapterWatts: Double? = nil, inputMilliwatts: Double? = nil) -> PowerReading {
         func valid(_ value: Double?) -> Float? {
             guard let value, value.isFinite, value >= 0, value <= Double(Float.greatestFiniteMagnitude) else { return nil }
             return Float(value)
@@ -25,9 +27,15 @@ struct PowerReading {
         // Only estimate system draw when the registry confirms battery operation.
         let onBattery = externalPower == false && isCharging == false
         let total = valid(system) ?? (onBattery ? batteryRate : nil)
+        // Only use measured DC input. AdapterDetails.Watts is a rating, and PPBR is battery transfer.
+        func validInput(_ watts: Double?) -> Float? {
+            guard let watts, watts <= 1000 else { return nil } // Reject unsigned error sentinels.
+            return valid(watts)
+        }
+        let input = validInput(adapterWatts) ?? validInput(inputMilliwatts.map { $0 / 1000 })
         let batteryPercent = percent.flatMap { $0.isFinite ? Int(min(100, max(0, $0))) : nil }
         return PowerReading(systemTotal: total, batteryRate: batteryRate, batteryPercent: batteryPercent,
-                            isCharging: isCharging, isOnExternalPower: externalPower)
+                            isCharging: isCharging, isOnExternalPower: externalPower, adapterInput: input)
     }
 
     static func hasBattery(installed: Bool?, maximumCapacity: Double?) -> Bool {
@@ -50,17 +58,26 @@ struct PowerReading {
 
     func updateMenuBarButton(_ button: NSButton, mode: DisplayMode) {
         let value = mode == .systemTotal ? systemTotal : batteryRate
-        let newTitle = Self.watts(value)
-        button.setAccessibilityLabel("\(mode.label): \(newTitle)")
-        button.toolTip = value == nil ? "This power sensor is unavailable on this Mac." : mode.label
+        let watts = Self.watts(value)
+        let input = adapterInput.map { Self.watts($0) }
+        let newTitle = watts + (input.map { " · \($0) in" } ?? "")
+        let label = "\(mode.label): \(watts)" + (input.map { ", Adapter input: \($0)" } ?? "")
+        button.setAccessibilityLabel(label)
+        if adapterInput != nil {
+            button.toolTip = label
+        } else {
+            button.toolTip = value == nil ? "This power sensor is unavailable on this Mac." : mode.label
+        }
         if button.title != newTitle {
             button.title = newTitle
             button.needsDisplay = true
         }
     }
 
+    var adapterConnected: Bool { isOnExternalPower ?? isCharging ?? false }
+
     var powerSourceStatus: String {
-        if isCharging == true || isOnExternalPower == true { return "Connected to power" }
+        if adapterConnected { return "Connected to power" }
         return isOnExternalPower == false ? "Running on battery" : "Power source unavailable"
     }
 

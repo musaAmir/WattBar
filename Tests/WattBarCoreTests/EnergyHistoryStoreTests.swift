@@ -14,7 +14,7 @@ final class EnergyHistoryStoreTests: XCTestCase {
     private func history() -> EnergyHistory {
         var history = EnergyHistory()
         let reading = PowerReading(systemTotal: 50, batteryRate: 0, batteryPercent: nil,
-                                   isCharging: false, isOnExternalPower: false)
+                                   isCharging: false, isOnExternalPower: false, adapterInput: nil)
         history.record(reading, at: start)
         history.record(reading, at: start.addingTimeInterval(10))
         return history
@@ -57,7 +57,7 @@ final class EnergyHistoryStoreTests: XCTestCase {
         try store.flush().get()
         var restored = try EnergyHistoryStore(url: url).load(now: start.addingTimeInterval(12))
         let reading = PowerReading(systemTotal: 50, batteryRate: nil, batteryPercent: nil,
-                                   isCharging: false, isOnExternalPower: false)
+                                   isCharging: false, isOnExternalPower: false, adapterInput: nil)
         restored.record(reading, at: start.addingTimeInterval(13))
         XCTAssertEqual(restored.summary(for: .minute, mode: .systemTotal,
                                         at: start.addingTimeInterval(13)).coveredSeconds, 10)

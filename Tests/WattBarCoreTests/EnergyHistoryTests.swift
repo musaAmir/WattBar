@@ -6,7 +6,7 @@ final class EnergyHistoryTests: XCTestCase {
 
     private func reading(_ watts: Float?, battery: Float? = nil) -> PowerReading {
         PowerReading(systemTotal: watts, batteryRate: battery, batteryPercent: nil,
-                     isCharging: false, isOnExternalPower: false)
+                     isCharging: false, isOnExternalPower: false, adapterInput: nil)
     }
 
     private func record(_ watts: Float?, at seconds: Double, in history: inout EnergyHistory,

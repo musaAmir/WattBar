@@ -131,15 +131,17 @@ final class SMC {
         return result == kIOReturnSuccess && outputSize == MemoryLayout<SMCKeyData_t>.stride && output.result == 0
     }
 
-    func readPowerData() -> PowerReading {
+    func readPowerData(hasBattery: Bool) -> PowerReading {
         lock.lock()
         defer { lock.unlock() }
         if conn == 0 { openConnection() }
         let info = readBatteryInfo()
-        return Self.resolvePowerData(system: getValue("PSTR"), battery: getValue("PPBR"), info: info)
+        return Self.resolvePowerData(system: getValue("PSTR"), battery: getValue("PPBR"),
+                                     info: info, hasBattery: hasBattery, adapter: getValue("PDTR"))
     }
 
-    static func resolvePowerData(system: Double?, battery: Double?, info: [String: Any]) -> PowerReading {
+    static func resolvePowerData(system: Double?, battery: Double?, info: [String: Any],
+                                 hasBattery: Bool = true, adapter: @autoclosure () -> Double? = nil) -> PowerReading {
         let current = (info["InstantAmperage"] as? NSNumber) ?? (info["Amperage"] as? NSNumber)
         // Registry negative amperage may be encoded as an unsigned two's-complement NSNumber.
         let currentMA = current.map { Double($0.int64Value) }
@@ -148,10 +150,16 @@ final class SMC {
         let percent: Double?
         if let capacity, let maximum, maximum > 0 { percent = capacity / maximum * 100 }
         else { percent = nil }
+        let charging = info["IsCharging"] as? Bool
+        let external = info["ExternalConnected"] as? Bool
+        // Only poll PDTR on a connected laptop. Ignore stale telemetry after unplugging.
+        let connected = hasBattery && (external ?? charging ?? false)
+        let telemetry = info["PowerTelemetryData"] as? [String: Any]
+        let inputMW = (telemetry?["SystemPowerIn"] as? NSNumber)?.doubleValue
         return PowerReading.resolve(system: system, battery: battery,
             voltageMV: (info["Voltage"] as? NSNumber)?.doubleValue, currentMA: currentMA,
-            percent: percent, isCharging: info["IsCharging"] as? Bool,
-            externalPower: info["ExternalConnected"] as? Bool)
+            percent: percent, isCharging: charging, externalPower: external,
+            adapterWatts: connected ? adapter() : nil, inputMilliwatts: connected ? inputMW : nil)
     }
 
     private func readBatteryInfo() -> [String: Any] {

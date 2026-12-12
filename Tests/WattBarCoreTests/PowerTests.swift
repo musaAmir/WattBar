@@ -70,6 +70,58 @@ final class PowerTests: XCTestCase {
         XCTAssertEqual(button.title, "— W")
     }
 
+    func testMenuShowsCableInputSeparatelyAndRemovesItOnUnplug() {
+        let button = NSButton(title: "", target: nil, action: nil)
+        PowerReading.configureMenuBarButton(button)
+        let charging = SMC.resolvePowerData(system: 18, battery: 40,
+            info: ["ExternalConnected": true, "IsCharging": true, "AdapterDetails": ["Watts": 96],
+                   "PowerTelemetryData": ["SystemPowerIn": 59000]], adapter: 60)
+        charging.updateMenuBarButton(button, mode: .systemTotal)
+        XCTAssertEqual(button.title, "18.0 W · 60.0 W in")
+        XCTAssertEqual(button.accessibilityLabel(), "System Total: 18.0 W, Adapter input: 60.0 W")
+        XCTAssertEqual(button.toolTip, button.accessibilityLabel())
+        XCTAssertNil(button.image)
+        charging.updateMenuBarButton(button, mode: .battery)
+        XCTAssertEqual(button.title, "40.0 W · 60.0 W in")
+
+        func unexpectedRead() -> Double? {
+            XCTFail("Should not poll adapter on battery or desktop Macs")
+            return 60
+        }
+        let unplugged = SMC.resolvePowerData(system: 12, battery: -12,
+            info: ["ExternalConnected": false, "IsCharging": false,
+                   "PowerTelemetryData": ["SystemPowerIn": 59000]], adapter: unexpectedRead())
+        unplugged.updateMenuBarButton(button, mode: .systemTotal)
+        XCTAssertEqual(button.title, "12.0 W")
+        XCTAssertEqual(button.accessibilityLabel(), "System Total: 12.0 W")
+        XCTAssertEqual(button.toolTip, "System Total")
+        XCTAssertNil(SMC.resolvePowerData(system: 16, battery: nil, info: ["ExternalConnected": true],
+            hasBattery: false, adapter: unexpectedRead()).adapterInput)
+    }
+
+    func testCableInputUsesMeasuredMilliwattsWhenPDTRIsUnavailable() {
+        let info: [String: Any] = ["ExternalConnected": true, "IsCharging": false,
+                                   "PowerTelemetryData": ["SystemPowerIn": 12450]]
+        for invalid: Double? in [nil, -.infinity, .nan, -1, 65535] {
+            let held = SMC.resolvePowerData(system: nil, battery: 0, info: info, adapter: invalid)
+            XCTAssertEqual(held.adapterInput, 12.45)
+            XCTAssertNil(held.systemTotal)
+            XCTAssertEqual(held.batteryStatus, "Plugged In · Not Charging")
+        }
+        XCTAssertEqual(SMC.resolvePowerData(system: 12, battery: 0, info: info, adapter: 0).adapterInput, 0)
+    }
+
+    func testMissingInputDoesNotReuseRatingOrChargePower() {
+        let info: [String: Any] = ["ExternalConnected": true, "IsCharging": true,
+            "AdapterDetails": ["Watts": 96], "PowerTelemetryData": ["SystemPowerIn": UInt64.max]]
+        let missing = SMC.resolvePowerData(system: 18, battery: 42, info: info)
+        XCTAssertNil(missing.adapterInput)
+        XCTAssertTrue(missing.adapterConnected)
+        XCTAssertNil(SMC.resolvePowerData(system: 18, battery: 42, info: [:], adapter: 60).adapterInput)
+        XCTAssertEqual(SMC.resolvePowerData(system: 18, battery: 42,
+            info: ["IsCharging": true], adapter: 60).adapterInput, 60)
+    }
+
     func testLostBatteryRegistryDoesNotTurnChargePowerIntoSystemDraw() {
         let button = NSButton(title: "", target: nil, action: nil)
         PowerReading.configureMenuBarButton(button)
@@ -137,7 +189,7 @@ final class PowerHistoryTests: XCTestCase {
 
     private func reading(system: Float?, battery: Float?) -> PowerReading {
         PowerReading(systemTotal: system, batteryRate: battery, batteryPercent: nil,
-                     isCharging: false, isOnExternalPower: false)
+                     isCharging: false, isOnExternalPower: false, adapterInput: nil)
     }
 
     func testWindowPreservesBoundaryAndRemovesOlderReadings() {

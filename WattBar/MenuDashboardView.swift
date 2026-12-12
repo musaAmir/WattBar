@@ -86,9 +86,16 @@ struct MenuDashboardView: View {
             .accessibilityValue(batteryFocused
                 ? model.reading.batteryPercent.map { "\($0) percent" } ?? "Unavailable"
                 : power.map { String(format: "%.1f watts", $0) } ?? "Unavailable")
-            Text(status)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text(status)
+                if hasBattery && model.reading.adapterConnected {
+                    Spacer()
+                    Text("Adapter input \(PowerReading.watts(model.reading.adapterInput))")
+                        .monospacedDigit().fontWeight(.medium)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
         }
     }
 
