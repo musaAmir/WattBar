@@ -15,7 +15,7 @@ const setText = (selector, text) => { document.querySelector(selector).textConte
 function showSample(mode) {
   const sample = samples[mode];
   setText('#hero-watts', sample.watts);
-  setText('#menu-watts', `${sample.watts} W`);
+  setText('#menu-watts', `${sample.watts} W · 32.0 W in`);
   setText('#dash-watts', sample.watts);
   setText('#dash-title', sample.title);
   setText('#dash-status', sample.status);
