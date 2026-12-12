@@ -29,11 +29,11 @@ struct MenuDashboardView: View {
         }
         guard power != nil else { return "Power reading unavailable" }
         if !hasBattery { return "Current system draw" }
-        if chartMode == .battery { return model.reading.isCharging ? "Charging battery" : model.reading.batteryStatus }
-        return model.reading.isOnExternalPower ? "Connected to power" : "Running on battery"
+        if chartMode == .battery { return model.reading.isCharging == true ? "Charging battery" : model.reading.batteryStatus }
+        return model.reading.powerSourceStatus
     }
     private var batteryColor: Color {
-        if let percent = model.reading.batteryPercent, percent < 20, !model.reading.isCharging {
+        if let percent = model.reading.batteryPercent, percent < 20, model.reading.isCharging != true {
             return .orange
         }
         return accent
@@ -214,7 +214,7 @@ struct MenuDashboardView: View {
     private var battery: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Image(systemName: model.reading.isCharging ? "bolt.fill" : "battery.100percent")
+                Image(systemName: model.reading.isCharging == true ? "bolt.fill" : "battery.100percent")
                     .foregroundStyle(batteryColor)
                     .accessibilityHidden(true)
                 Text(batteryFocused ? "Battery power" : "Battery")

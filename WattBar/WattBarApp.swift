@@ -269,7 +269,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
             batteryStatusItem = item
             cachedBatteryImage = nil
             buildBatteryMenu()
-            updateBatteryStatusItem(percent: currentReading.batteryPercent, isCharging: currentReading.isCharging)
+            updateBatteryStatusItem(percent: currentReading.batteryPercent, isCharging: currentReading.isCharging == true)
         } else if !showBatteryInMenuBar, let item = batteryStatusItem {
             NSStatusBar.system.removeStatusItem(item)
             batteryStatusItem = nil
@@ -496,22 +496,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         preferencesController?.currentBatteryPercent = currentReading.batteryPercent
 
         // Update power status item
-        if showPowerInMenuBar {
-            let value = displayMode == .systemTotal ? currentReading.systemTotal : currentReading.batteryRate
-            let newTitle = PowerReading.watts(value)
-            powerStatusItem?.button?.setAccessibilityLabel("\(displayMode.label): \(newTitle)")
-            powerStatusItem?.button?.toolTip = value == nil ? "This power sensor is unavailable on this Mac." : displayMode.label
-
-            if powerStatusItem?.button?.title != newTitle {
-                powerStatusItem?.button?.title = newTitle
-                powerStatusItem?.button?.needsDisplay = true
-            }
+        if showPowerInMenuBar, let button = powerStatusItem?.button {
+            currentReading.updateMenuBarButton(button, mode: displayMode)
         }
 
         // Update battery status item
         if showBatteryInMenuBar {
             let percent = currentReading.batteryPercent
-            updateBatteryStatusItem(percent: percent, isCharging: currentReading.isCharging)
+            updateBatteryStatusItem(percent: percent, isCharging: currentReading.isCharging == true)
         }
     }
 

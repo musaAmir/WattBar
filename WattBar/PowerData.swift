@@ -5,14 +5,14 @@ struct PowerReading {
     let systemTotal: Float?
     let batteryRate: Float?
     let batteryPercent: Int?
-    let isCharging: Bool
-    let isOnExternalPower: Bool
+    let isCharging: Bool?
+    let isOnExternalPower: Bool?
 
     static let unavailable = PowerReading(systemTotal: nil, batteryRate: nil,
-        batteryPercent: nil, isCharging: false, isOnExternalPower: false)
+        batteryPercent: nil, isCharging: nil, isOnExternalPower: nil)
 
     static func resolve(system: Double?, battery: Double?, voltageMV: Double?, currentMA: Double?,
-                        percent: Double?, isCharging: Bool, externalPower: Bool) -> PowerReading {
+                        percent: Double?, isCharging: Bool?, externalPower: Bool?) -> PowerReading {
         func valid(_ value: Double?) -> Float? {
             guard let value, value.isFinite, value >= 0, value <= Double(Float.greatestFiniteMagnitude) else { return nil }
             return Float(value)
@@ -22,8 +22,9 @@ struct PowerReading {
             calculated = valid(voltageMV * abs(currentMA) / 1_000_000)
         } else { calculated = nil }
         let batteryRate = battery.flatMap { valid(abs($0)) } ?? calculated
-        // Battery charge power is not total system power while an adapter is connected.
-        let total = valid(system) ?? ((!externalPower && !isCharging) ? batteryRate : nil)
+        // Only estimate system draw when the registry confirms battery operation.
+        let onBattery = externalPower == false && isCharging == false
+        let total = valid(system) ?? (onBattery ? batteryRate : nil)
         let batteryPercent = percent.flatMap { $0.isFinite ? Int(min(100, max(0, $0))) : nil }
         return PowerReading(systemTotal: total, batteryRate: batteryRate, batteryPercent: batteryPercent,
                             isCharging: isCharging, isOnExternalPower: externalPower)
@@ -47,8 +48,27 @@ struct PowerReading {
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
     }
 
+    func updateMenuBarButton(_ button: NSButton, mode: DisplayMode) {
+        let value = mode == .systemTotal ? systemTotal : batteryRate
+        let newTitle = Self.watts(value)
+        button.setAccessibilityLabel("\(mode.label): \(newTitle)")
+        button.toolTip = value == nil ? "This power sensor is unavailable on this Mac." : mode.label
+        if button.title != newTitle {
+            button.title = newTitle
+            button.needsDisplay = true
+        }
+    }
+
+    var powerSourceStatus: String {
+        if isCharging == true || isOnExternalPower == true { return "Connected to power" }
+        return isOnExternalPower == false ? "Running on battery" : "Power source unavailable"
+    }
+
     var batteryStatus: String {
-        isCharging ? "Charging" : (isOnExternalPower ? "Plugged In · Not Charging" : "On Battery")
+        if isCharging == true { return "Charging" }
+        guard let isOnExternalPower else { return "Power source unavailable" }
+        if !isOnExternalPower { return "On Battery" }
+        return isCharging == false ? "Plugged In · Not Charging" : "Plugged In"
     }
 }
 

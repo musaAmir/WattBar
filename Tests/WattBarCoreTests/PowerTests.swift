@@ -69,6 +69,48 @@ final class PowerTests: XCTestCase {
         XCTAssertEqual(button.imagePosition, .noImage)
         XCTAssertEqual(button.title, "— W")
     }
+
+    func testLostBatteryRegistryDoesNotTurnChargePowerIntoSystemDraw() {
+        let button = NSButton(title: "", target: nil, action: nil)
+        PowerReading.configureMenuBarButton(button)
+        let pluggedIn = SMC.resolvePowerData(system: 18, battery: 42,
+            info: ["ExternalConnected": true, "IsCharging": true])
+        pluggedIn.updateMenuBarButton(button, mode: .systemTotal)
+        XCTAssertEqual(button.title, "18.0 W")
+
+        // A failed registry read returns an empty dictionary. PPBR can still be available.
+        let missing = SMC.resolvePowerData(system: nil, battery: 42, info: [:])
+        missing.updateMenuBarButton(button, mode: .systemTotal)
+        XCTAssertEqual(button.title, "— W")
+        XCTAssertEqual(button.accessibilityLabel(), "System Total: — W")
+        XCTAssertEqual(button.toolTip, "This power sensor is unavailable on this Mac.")
+        XCTAssertNil(missing.systemTotal)
+        XCTAssertEqual(missing.batteryStatus, "Power source unavailable")
+        missing.updateMenuBarButton(button, mode: .battery)
+        XCTAssertEqual(button.title, "42.0 W")
+
+        let unplugged = SMC.resolvePowerData(system: nil, battery: -12,
+            info: ["ExternalConnected": false, "IsCharging": false])
+        unplugged.updateMenuBarButton(button, mode: .systemTotal)
+        XCTAssertEqual(button.title, "12.0 W")
+        XCTAssertEqual(button.toolTip, "System Total")
+    }
+
+    func testPartialRegistryKeepsIndependentReadingsWithoutGuessingChargeState() {
+        let unknownSource = SMC.resolvePowerData(system: 14, battery: nil,
+            info: ["IsCharging": false, "Voltage": 12000, "InstantAmperage": -1000])
+        XCTAssertEqual(unknownSource.systemTotal, 14)
+        XCTAssertEqual(unknownSource.batteryRate, 12)
+        XCTAssertEqual(unknownSource.powerSourceStatus, "Power source unavailable")
+        XCTAssertEqual(unknownSource.batteryStatus, "Power source unavailable")
+
+        let unknownCharge = SMC.resolvePowerData(system: nil, battery: 7, info: ["ExternalConnected": true])
+        XCTAssertNil(unknownCharge.systemTotal)
+        XCTAssertEqual(unknownCharge.powerSourceStatus, "Connected to power")
+        XCTAssertEqual(unknownCharge.batteryStatus, "Plugged In")
+        XCTAssertNil(SMC.resolvePowerData(system: nil, battery: 7, info: ["ExternalConnected": false]).systemTotal)
+        XCTAssertNil(SMC.resolvePowerData(system: nil, battery: 7, info: ["IsCharging": false]).systemTotal)
+    }
 }
 
 final class SensorReadGateTests: XCTestCase {

@@ -136,6 +136,10 @@ final class SMC {
         defer { lock.unlock() }
         if conn == 0 { openConnection() }
         let info = readBatteryInfo()
+        return Self.resolvePowerData(system: getValue("PSTR"), battery: getValue("PPBR"), info: info)
+    }
+
+    static func resolvePowerData(system: Double?, battery: Double?, info: [String: Any]) -> PowerReading {
         let current = (info["InstantAmperage"] as? NSNumber) ?? (info["Amperage"] as? NSNumber)
         // Registry negative amperage may be encoded as an unsigned two's-complement NSNumber.
         let currentMA = current.map { Double($0.int64Value) }
@@ -144,10 +148,10 @@ final class SMC {
         let percent: Double?
         if let capacity, let maximum, maximum > 0 { percent = capacity / maximum * 100 }
         else { percent = nil }
-        return PowerReading.resolve(system: getValue("PSTR"), battery: getValue("PPBR"),
+        return PowerReading.resolve(system: system, battery: battery,
             voltageMV: (info["Voltage"] as? NSNumber)?.doubleValue, currentMA: currentMA,
-            percent: percent, isCharging: info["IsCharging"] as? Bool ?? false,
-            externalPower: info["ExternalConnected"] as? Bool ?? false)
+            percent: percent, isCharging: info["IsCharging"] as? Bool,
+            externalPower: info["ExternalConnected"] as? Bool)
     }
 
     private func readBatteryInfo() -> [String: Any] {
