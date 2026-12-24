@@ -19,6 +19,10 @@ WattBar samples accessible processes about every five seconds, or at the configu
 
 Per-app history retains the latest two minutes as individual intervals, then compacts to minute buckets for the latest day and hourly buckets for older history. Boundary attribution is proportional to observed time in the bucket. Up to 100 identities are retained per bucket; additional resources are included under **Other processes**. Closed apps remain in the selected historical window. A dash indicates incomplete or unsupported CPU-energy measurement.
 
+## Cost and export
+
+Set your price per kWh in Preferences → Monitoring to see what the recorded energy cost, in your region's currency. The cost uses the whole-Mac sensor for recorded time only, so charger losses and external peripherals may be missing. **Export CSV…** on the History page saves one row per hour in UTC. Empty cells mean nothing was measured.
+
 ## Storage
 
 History is stored locally in `~/Library/Application Support/WattBar/energy-history.json` and `app-activity.json`. The last 90 days are retained. Existing history migrates automatically; previously expired history cannot be recovered, so longer windows fill as WattBar runs. Checkpoints are atomic and normally written every five minutes, with a final save on sleep or normal quit. A crash can lose up to five unsaved minutes. Neither file is uploaded. Corrupt or unwritable history surfaces a notice in the interface; new readings continue in memory. A file that can’t be read is kept beside the new one, as `energy-history.unreadable.json` or `app-activity.unreadable.json`. Integration baselines are rebuilt on every launch.
