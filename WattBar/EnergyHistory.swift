@@ -195,6 +195,27 @@ struct EnergyHistory: Codable {
         }
     }
 
+    /// Everything recorded, per clock hour. Both tiers use buckets that never cross an hour.
+    func hourlyRows() -> [EnergyExportRow] {
+        var rows: [TimeInterval: EnergyExportRow] = [:]
+        func add(_ spans: [Span], to totals: inout EnergyExportRow.Totals?) {
+            for span in spans {
+                var sum = totals ?? EnergyExportRow.Totals()
+                sum.wattHours += span.wattSeconds / 3_600
+                sum.recordedSeconds += span.end - span.start
+                totals = sum
+            }
+        }
+        for bucket in hourlyBuckets + buckets {
+            let hour = floor(bucket.start / Self.hourlyDuration) * Self.hourlyDuration
+            var row = rows[hour] ?? EnergyExportRow(start: Date(timeIntervalSince1970: hour))
+            add(bucket.system, to: &row.system)
+            add(bucket.battery, to: &row.battery)
+            rows[hour] = row
+        }
+        return rows.values.sorted { $0.start < $1.start }
+    }
+
     /// Loading keeps only completed measurements, never an integration anchor.
     mutating func prepareAfterLoading(at date: Date) {
         anchor = nil
