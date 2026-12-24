@@ -107,17 +107,88 @@ final class AppActivityHistoryTests: XCTestCase {
     }
 
     func testPreviousIdentityTableArchiveMigratesIntoHourlyHistory() throws {
-        var history = AppActivityHistory()
-        history.record(sample(0))
-        history.record(sample(200))
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(history)) as? [String: Any])
-        json["version"] = 2
-        json.removeValue(forKey: "hourlyBuckets")
-        var restored = try JSONDecoder().decode(AppActivityHistory.self, from: JSONSerialization.data(withJSONObject: json))
+        var restored = try JSONDecoder().decode(AppActivityHistory.self, from: namedArchive(version: 2))
         restored.prepareAfterLoading(at: start.addingTimeInterval(2 * 86_400))
         let result = restored.summary(for: .month, at: start.addingTimeInterval(2 * 86_400))
         XCTAssertEqual(result.observedDuration, 10)
         XCTAssertEqual(try XCTUnwrap(result.apps.first?.cpuEnergyWh), 0.01, accuracy: 0.000001)
+    }
+
+    /// The layout of versions 2 and 3: a minute bucket at 0 s and a recent sample at 200 s.
+    private func namedArchive(version: Int) throws -> Data {
+        func date(_ offset: Double) -> Double { start.addingTimeInterval(offset).timeIntervalSinceReferenceDate }
+        let usage: [String: Any] = ["cpuSeconds": 2, "cpuJoules": 18]
+        let bucket: [String: Any] = [
+            "start": Date(timeIntervalSince1970: 960).timeIntervalSinceReferenceDate, "supportsEnergy": true,
+            "spans": [["start": date(0), "end": date(5)]], "apps": ["example": usage]
+        ]
+        let app: [String: Any] = ["identifier": "example", "name": "Example", "cpuSeconds": 2, "cpuJoules": 18]
+        let recent: [String: Any] = ["start": date(200), "end": date(205), "supportsEnergy": true, "apps": [app]]
+        var archive: [String: Any] = [
+            "version": version, "identities": ["example": ["name": "Example"]], "buckets": [bucket], "recent": [recent]
+        ]
+        if version == 3 { archive["hourlyBuckets"] = [[String: Any]]() }
+        return try JSONSerialization.data(withJSONObject: archive)
+    }
+
+    func testVersionThreeArchiveSurvivesTheMoveToThePackedFormat() throws {
+        let old = try JSONDecoder().decode(AppActivityHistory.self, from: namedArchive(version: 3))
+        let packed = try JSONEncoder().encode(old)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: packed) as? [String: Any])
+        XCTAssertEqual(json["version"] as? Int, 4)
+        let restored = try JSONDecoder().decode(AppActivityHistory.self, from: packed)
+        for history in [old, restored] {
+            let result = history.summary(for: .hour, at: start.addingTimeInterval(205))
+            XCTAssertEqual(result.observedDuration, 10)
+            XCTAssertEqual(result.apps.first?.name, "Example")
+            XCTAssertEqual(result.apps.first?.cpuSeconds, 4)
+            XCTAssertEqual(try XCTUnwrap(result.apps.first?.cpuEnergyWh), 0.01, accuracy: 0.000001)
+        }
+    }
+
+    func testPackedArchiveStaysSmallWithManyLongProcessNames() throws {
+        let folder = "/System/Library/PrivateFrameworks/Example.framework/Versions/A/Support/"
+        var apps: [AppActivityMeasurement] = []
+        for number in 0..<110 {
+            let cpu: Double = 0.012345678901 * Double(number + 1)
+            let joules: Double? = number == 0 ? nil : cpu
+            apps.append(AppActivityMeasurement(identifier: "process:\(folder)daemon-\(number)", name: "daemon-\(number)",
+                                               bundleURL: nil, cpuSeconds: cpu, cpuJoules: joules))
+        }
+        var history = AppActivityHistory()
+        for offset in stride(from: 0.0, to: 1_800, by: 5) {
+            history.record(AppActivitySample(start: start.addingTimeInterval(offset), end: start.addingTimeInterval(offset + 5),
+                                             apps: apps, supportsEnergy: true))
+        }
+        let data = try JSONEncoder().encode(history)
+        // About 30 minute buckets of 100 apps, 24 recent samples of 110 and one table of names.
+        let entries = 30 * 100 + 24 * 110
+        print("Packed archive: \(data.count) bytes, \(Double(data.count) / Double(entries)) per app entry")
+        XCTAssertLessThan(data.count, entries * 32)
+        let end = start.addingTimeInterval(1_800)
+        let restored = try JSONDecoder().decode(AppActivityHistory.self, from: data)
+        let before = history.summary(for: .hour, at: end)
+        let after = restored.summary(for: .hour, at: end)
+        XCTAssertEqual(before.apps.count, after.apps.count)
+        let cpuBefore: Double = before.apps.map(\.cpuSeconds).reduce(0, +)
+        let cpuAfter: Double = after.apps.map(\.cpuSeconds).reduce(0, +)
+        XCTAssertEqual(cpuBefore, cpuAfter, accuracy: 0.01)
+        XCTAssertNil(after.apps.first { $0.name == "daemon-0" }?.cpuEnergyWh)
+    }
+
+    func testDamagedPackedArchivesAreRejectedWithoutCrashing() throws {
+        var history = AppActivityHistory()
+        history.record(sample(0))
+        let valid = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(history)) as? [String: Any])
+        let damaged: [[Int]] = [[0, 1], [5, 1, 1], [-1, 1, 1], [0, -1, 1], [0, 1, -2], [0, 1, 1, 0, 1, 1]]
+        for apps in damaged {
+            var json = valid
+            var recent = try XCTUnwrap(json["recent"] as? [[String: Any]])
+            recent[0]["apps"] = apps
+            json["recent"] = recent
+            let data = try JSONSerialization.data(withJSONObject: json)
+            XCTAssertThrowsError(try JSONDecoder().decode(AppActivityHistory.self, from: data), "Accepted \(apps)")
+        }
     }
 
     func testStoreRestartAndCorruption() throws {
@@ -135,5 +206,7 @@ final class AppActivityHistoryTests: XCTestCase {
         try Data("not valid".utf8).write(to: url)
         XCTAssertThrowsError(try store.load())
         XCTAssertNotNil(store.lastError)
+        let kept = folder.appendingPathComponent("history.unreadable.json")
+        XCTAssertEqual(try Data(contentsOf: kept), Data("not valid".utf8))
     }
 }

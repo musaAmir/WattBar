@@ -21,7 +21,7 @@ Per-app history retains the latest two minutes as individual intervals, then com
 
 ## Storage
 
-History is stored locally in `~/Library/Application Support/WattBar/energy-history.json` and `app-activity.json`. The last 90 days are retained. Existing history migrates automatically; previously expired history cannot be recovered, so longer windows fill as WattBar runs. Checkpoints are atomic and normally written once per minute, with a final save on sleep or normal quit. A crash can lose the latest unsaved minute. Neither file is uploaded. Corrupt or unwritable history surfaces a notice in the interface; new readings continue in memory. Integration baselines are rebuilt on every launch.
+History is stored locally in `~/Library/Application Support/WattBar/energy-history.json` and `app-activity.json`. The last 90 days are retained. Existing history migrates automatically; previously expired history cannot be recovered, so longer windows fill as WattBar runs. Checkpoints are atomic and normally written every five minutes, with a final save on sleep or normal quit. A crash can lose up to five unsaved minutes. Neither file is uploaded. Corrupt or unwritable history surfaces a notice in the interface; new readings continue in memory. A file that can’t be read is kept beside the new one, as `energy-history.unreadable.json` or `app-activity.unreadable.json`. Integration baselines are rebuilt on every launch.
 
 ## Apple references
 

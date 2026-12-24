@@ -95,6 +95,33 @@ final class EnergyHistoryStoreTests: XCTestCase {
         }
     }
 
+    func testUnreadableArchiveIsKeptWhenNewReadingsAreSaved() throws {
+        let url = folder.appendingPathComponent("energy-history.json")
+        let newer = Data(#"{"version":99,"bucketSeconds":10,"buckets":[]}"#.utf8)
+        try newer.write(to: url)
+        let store = EnergyHistoryStore(url: url)
+        XCTAssertThrowsError(try store.load(now: start))
+        store.save(history(), at: start)
+        try store.flush().get()
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("energy-history.unreadable.json")), newer)
+        XCTAssertEqual(try store.load(now: start.addingTimeInterval(20)).bucketCount, 1)
+    }
+
+    func testCheckpointsWaitForTheIntervalButNeverLoseTheNewestSnapshot() throws {
+        let url = folder.appendingPathComponent("history.json")
+        let store = EnergyHistoryStore(url: url)
+        func written() throws -> Int {
+            store.waitUntilIdle()
+            return try EnergyHistoryStore(url: url).load(now: start.addingTimeInterval(20)).bucketCount
+        }
+        store.save(EnergyHistory(), at: start)
+        XCTAssertEqual(try written(), 0)
+        store.save(history(), at: start.addingTimeInterval(EnergyHistoryStore.checkpointInterval - 1))
+        XCTAssertEqual(try written(), 0)
+        store.save(history(), at: start.addingTimeInterval(EnergyHistoryStore.checkpointInterval))
+        XCTAssertEqual(try written(), 1)
+    }
+
     func testWriteFailureIsReturnedAndSuccessfulRetryClearsIt() throws {
         let obstruction = folder.appendingPathComponent("blocked")
         try Data("file blocks a directory".utf8).write(to: obstruction)
