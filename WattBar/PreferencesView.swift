@@ -70,6 +70,7 @@ final class PreferencesToolbarController: NSObject, NSToolbarDelegate {
 struct PreferencesView: View {
     @ObservedObject var controller: PreferencesController
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @AppStorage(EnergyCost.priceKey) private var electricityPrice = 0.0
     @State private var loginError: String?
     @State private var requiresLoginApproval = false
     @Environment(\.controlActiveState) private var controlActiveState
@@ -207,6 +208,12 @@ struct PreferencesView: View {
                 LabeledContent("Older history", value: "Hourly summaries")
             } header: { Text("Energy history") } footer: {
                 Text("History builds as WattBar runs. Averages use observed time; sleep and missing readings stay as gaps.")
+            }
+            Section {
+                TextField("Price per kWh (\(EnergyCost.currencyCode()))", value: $electricityPrice,
+                          format: .number.precision(.fractionLength(0...4)))
+            } header: { Text("Electricity") } footer: {
+                Text("Enter what you pay to see costs in Energy & Apps. Use 0 to hide them. Costs cover recorded time and leave out charger losses.")
             }
             Section {
                 LabeledContent("System power", value: PowerReading.watts(controller.currentPower))

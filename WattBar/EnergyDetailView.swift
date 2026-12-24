@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private enum EnergyPage: String, CaseIterable {
     case overview = "Overview", applications = "Applications", history = "History"
@@ -19,6 +20,7 @@ struct EnergyDetailView: View {
     let hasBattery: Bool
     let onOpenPreferences: () -> Void
     @AppStorage("energyHistoryWindow") private var window: EnergyWindow = .hour
+    @AppStorage(EnergyCost.priceKey) private var electricityPrice = 0.0
     @State private var page: EnergyPage = .overview
     @State private var mode: DisplayMode = .systemTotal
     @State private var showsTrackingInfo = false
@@ -130,7 +132,7 @@ struct EnergyDetailView: View {
         if hasBattery { sourceControl }
         HStack(spacing: 12) {
             EnergyMetricCard(title: mode == .systemTotal ? "Energy used" : "Energy transferred",
-                             value: EnergyFormat.energy(summary.wattHours), caption: "During recorded time",
+                             value: EnergyFormat.energy(summary.wattHours), caption: cost(summary).map { "\($0) for recorded time" } ?? "During recorded time",
                              symbol: "bolt.fill", prominent: true, palette: palette)
             EnergyMetricCard(title: "Average draw", value: EnergyFormat.watts(summary.averageWatts),
                              caption: window.label, symbol: "waveform.path", prominent: false, palette: palette)
@@ -139,6 +141,23 @@ struct EnergyDetailView: View {
         }
         trend(summary)
         topApps(activity)
+    }
+
+    private var showsCost: Bool { mode == .systemTotal && electricityPrice > 0 }
+
+    /// Battery transfer isn't what the Mac drew from the wall, so it has no cost.
+    private func cost(_ summary: EnergySummary) -> String? {
+        mode == .systemTotal ? EnergyCost.text(wattHours: summary.wattHours, pricePerKWh: electricityPrice) : nil
+    }
+
+    private func exportHistory() {
+        let panel = NSSavePanel()
+        panel.title = "Export Energy History"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "WattBar history.csv"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Data(EnergyExport.csv(model.energyHistory.hourlyRows()).utf8).write(to: url, options: .atomic) }
+        catch { NSAlert(error: error).runModal() }
     }
 
     private var sourceControl: some View {
@@ -208,10 +227,13 @@ struct EnergyDetailView: View {
                 Text("Usage summary").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Text("Rolling windows").font(.system(size: 10)).foregroundStyle(.secondary)
+                Button("Export CSV…", action: exportHistory).controlSize(.small)
+                    .help("Save recorded energy for every hour as a spreadsheet file")
             }
             HStack {
                 Text("PERIOD").frame(maxWidth: .infinity, alignment: .leading)
                 Text("ENERGY").frame(width: 110, alignment: .trailing)
+                if showsCost { Text("COST").frame(width: 85, alignment: .trailing) }
                 Text("AVERAGE").frame(width: 95, alignment: .trailing)
                 Text("RECORDED").frame(width: 115, alignment: .trailing)
             }.font(.system(size: 9, weight: .medium)).foregroundStyle(palette.muted)
@@ -225,6 +247,7 @@ struct EnergyDetailView: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Text(EnergyFormat.energy(result.wattHours)).foregroundStyle(palette.accent)
                             .frame(width: 110, alignment: .trailing)
+                        if showsCost { Text(cost(result) ?? "—").frame(width: 85, alignment: .trailing) }
                         Text(EnergyFormat.watts(result.averageWatts)).frame(width: 95, alignment: .trailing)
                         Text(EnergyFormat.duration(result.coveredSeconds)).foregroundStyle(.secondary)
                             .frame(width: 115, alignment: .trailing)
