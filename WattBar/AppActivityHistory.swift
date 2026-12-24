@@ -205,34 +205,112 @@ struct AppActivityHistory: Codable {
         let apps: [String: ArchivedUsage]
         let supportsEnergy: Bool
     }
+    /// Version 4 refers to apps by their position in `identities` and stores whole millionths.
+    /// Repeating every name and key in each minute made the file tens of megabytes.
+    private struct PackedIdentity: Codable { let identifier: String; let name: String; let bundleURL: URL? }
+    private struct PackedBucket: Codable {
+        let start: Date
+        let spans: [Span]
+        /// Triples of identity index, CPU microseconds and microjoules, or -1 for unknown energy.
+        let apps: [Int64]
+        let supportsEnergy: Bool
+    }
+    private struct PackedSample: Codable {
+        let start: Date
+        let end: Date
+        let apps: [Int64]
+        let supportsEnergy: Bool
+    }
+    private struct IdentityTable {
+        private(set) var identities: [PackedIdentity] = []
+        private var positions: [String: Int] = [:]
+
+        mutating func pack(_ values: [Totals]) -> [Int64] {
+            var result: [Int64] = []
+            result.reserveCapacity(values.count * 3)
+            for value in values {
+                let identity = PackedIdentity(identifier: value.identifier, name: value.name, bundleURL: value.bundleURL)
+                let position = positions[value.identifier] ?? identities.count
+                if position == identities.count {
+                    positions[value.identifier] = position
+                    identities.append(identity)
+                } else {
+                    identities[position] = identity // the newest name and location win
+                }
+                result.append(Int64(position))
+                result.append(Int64((value.cpuSeconds * 1_000_000).rounded()))
+                result.append(value.cpuJoules.map { Int64(($0 * 1_000_000).rounded()) } ?? -1)
+            }
+            return result
+        }
+    }
+    private static func unpack(_ values: [Int64], _ identities: [PackedIdentity]) -> [Totals]? {
+        guard values.count.isMultiple(of: 3) else { return nil }
+        var seen = Set<Int64>()
+        var result: [Totals] = []
+        result.reserveCapacity(values.count / 3)
+        for index in stride(from: 0, to: values.count, by: 3) {
+            let position = values[index], cpu = values[index + 1], energy = values[index + 2]
+            guard position >= 0, position < Int64(identities.count), seen.insert(position).inserted,
+                  cpu >= 0, energy >= -1 else { return nil }
+            let identity = identities[Int(position)]
+            result.append(Totals(identifier: identity.identifier, name: identity.name, bundleURL: identity.bundleURL,
+                                 cpuSeconds: Double(cpu) / 1_000_000,
+                                 cpuJoules: energy < 0 ? nil : Double(energy) / 1_000_000))
+        }
+        return result
+    }
     private enum CodingKeys: String, CodingKey { case version, buckets, hourlyBuckets, recent, identities }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        // App names and paths are stored once, rather than in every minute bucket.
-        var identities: [String: Identity] = [:]
-        func archive(_ source: [Bucket]) -> [ArchivedBucket] {
-            source.map { bucket in
-                for app in bucket.apps.values { identities[app.identifier] = Identity(name: app.name, bundleURL: app.bundleURL) }
-                return ArchivedBucket(start: bucket.start, spans: bucket.spans,
-                    apps: bucket.apps.mapValues { ArchivedUsage(cpuSeconds: $0.cpuSeconds, cpuJoules: $0.cpuJoules) },
-                    supportsEnergy: bucket.supportsEnergy)
-            }
+        var table = IdentityTable()
+        func pack(_ source: [Bucket]) -> [PackedBucket] {
+            source.map { PackedBucket(start: $0.start, spans: $0.spans, apps: table.pack(Array($0.apps.values)),
+                                      supportsEnergy: $0.supportsEnergy) }
         }
-        let archived = archive(buckets)
-        let hourly = archive(hourlyBuckets)
-        try c.encode(3, forKey: .version)
-        try c.encode(identities, forKey: .identities)
-        try c.encode(archived, forKey: .buckets)
+        // Oldest first, so the table keeps the newest name of a renamed or moved app.
+        let hourly = pack(hourlyBuckets)
+        let minutes = pack(buckets)
+        let samples = recent.map { sample in
+            PackedSample(start: sample.start, end: sample.end, apps: table.pack(sample.apps.map {
+                Totals(identifier: $0.identifier, name: $0.name, bundleURL: $0.bundleURL,
+                       cpuSeconds: $0.cpuSeconds, cpuJoules: $0.cpuJoules)
+            }), supportsEnergy: sample.supportsEnergy)
+        }
+        try c.encode(4, forKey: .version)
+        try c.encode(table.identities, forKey: .identities)
+        try c.encode(minutes, forKey: .buckets)
         try c.encode(hourly, forKey: .hourlyBuckets)
-        try c.encode(recent, forKey: .recent)
+        try c.encode(samples, forKey: .recent)
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let version = try c.decode(Int.self, forKey: .version)
-        guard (1...3).contains(version) else {
+        guard (1...4).contains(version) else {
             throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "Unsupported app history format")
         }
-        if version == 1 { buckets = try c.decode([Bucket].self, forKey: .buckets) }
+        if version == 4 {
+            let identities = try c.decode([PackedIdentity].self, forKey: .identities)
+            let corrupt = DecodingError.dataCorruptedError(forKey: .identities, in: c, debugDescription: "Invalid app table")
+            guard Set(identities.map(\.identifier)).count == identities.count else { throw corrupt }
+            func restore(_ packed: [PackedBucket]) throws -> [Bucket] {
+                try packed.map { bucket in
+                    guard let apps = Self.unpack(bucket.apps, identities) else { throw corrupt }
+                    return Bucket(start: bucket.start, spans: bucket.spans,
+                                  apps: Dictionary(uniqueKeysWithValues: apps.map { ($0.identifier, $0) }),
+                                  supportsEnergy: bucket.supportsEnergy)
+                }
+            }
+            buckets = try restore(c.decode([PackedBucket].self, forKey: .buckets))
+            hourlyBuckets = try restore(c.decode([PackedBucket].self, forKey: .hourlyBuckets))
+            recent = try c.decode([PackedSample].self, forKey: .recent).map { sample in
+                guard let apps = Self.unpack(sample.apps, identities) else { throw corrupt }
+                return AppActivitySample(start: sample.start, end: sample.end, apps: apps.map {
+                    AppActivityMeasurement(identifier: $0.identifier, name: $0.name, bundleURL: $0.bundleURL,
+                                           cpuSeconds: $0.cpuSeconds, cpuJoules: $0.cpuJoules)
+                }, supportsEnergy: sample.supportsEnergy)
+            }
+        } else if version == 1 { buckets = try c.decode([Bucket].self, forKey: .buckets) }
         else {
             let identities = try c.decode([String: Identity].self, forKey: .identities)
             func restore(_ archived: [ArchivedBucket]) throws -> [Bucket] {
@@ -251,7 +329,7 @@ struct AppActivityHistory: Codable {
             buckets = try restore(c.decode([ArchivedBucket].self, forKey: .buckets))
             hourlyBuckets = try restore(c.decodeIfPresent([ArchivedBucket].self, forKey: .hourlyBuckets) ?? [])
         }
-        recent = try c.decode([AppActivitySample].self, forKey: .recent)
+        if version < 4 { recent = try c.decode([AppActivitySample].self, forKey: .recent) }
         var previous = Date.distantPast
         var valid = buckets.count <= 1_441 && hourlyBuckets.count <= 2_161 && recent.count <= 1_000
         for (tier, duration, spanLimit) in [(hourlyBuckets, 3_600.0, 1_024), (buckets, 60.0, 60)] {

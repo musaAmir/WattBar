@@ -23,6 +23,9 @@ final class EnergyHistoryStore {
         }
     }
     private static let maximumFileBytes = 64 * 1_024 * 1_024
+    /// The whole archive is rewritten each time, so this decides how much WattBar writes to disk.
+    /// Sleep and quitting always save; only a crash can lose this much.
+    static let checkpointInterval: TimeInterval = 300
 
     init(url: URL = EnergyHistoryStore.defaultURL) { self.url = url }
 
@@ -52,16 +55,28 @@ final class EnergyHistoryStore {
                 return history
             } catch {
                 failure = error
+                preserveUnreadableArchive()
                 throw error
             }
         }
     }
 
-    /// Always retains the newest snapshot; ordinary disk writes occur once a minute.
+    /// The next checkpoint writes a new file. Move the old one aside instead of
+    /// replacing up to ninety days of history that a later version may still read.
+    private func preserveUnreadableArchive() {
+        let files = FileManager.default
+        let backup = url.deletingLastPathComponent()
+            .appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".unreadable.json")
+        guard files.fileExists(atPath: url.path) else { return }
+        try? files.removeItem(at: backup)
+        try? files.moveItem(at: url, to: backup)
+    }
+
+    /// Always retains the newest snapshot; ordinary disk writes occur once per checkpoint interval.
     func save(_ history: EnergyHistory, at date: Date = Date(), force: Bool = false) {
         queue.async { [self] in
             pendingHistory = history
-            if force || lastCheckpoint == nil || date.timeIntervalSince(lastCheckpoint!) >= 60 || date < lastCheckpoint! {
+            if force || lastCheckpoint == nil || date.timeIntervalSince(lastCheckpoint!) >= Self.checkpointInterval || date < lastCheckpoint! {
                 writePending(at: date)
             }
         }
@@ -77,6 +92,9 @@ final class EnergyHistoryStore {
             return .success(())
         }
     }
+
+    /// For tests: waits for queued saves without forcing a write.
+    func waitUntilIdle() { queue.sync {} }
 
     private func writePending(at date: Date) {
         guard let history = pendingHistory else { return }

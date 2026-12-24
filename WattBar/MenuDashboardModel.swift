@@ -18,9 +18,9 @@ final class MenuDashboardModel: ObservableObject {
         self.energyStore = energyStore
         self.activityStore = activityStore
         do { if let energyStore { energyHistory = try energyStore.load(now: lastUpdated) } }
-        catch { loadMessages.append("Previous power history couldn’t be restored. New readings are being recorded.") }
+        catch { loadMessages.append("Previous power history couldn’t be restored, so its file was kept. New readings are being recorded.") }
         do { if let activityStore { activityHistory = try activityStore.load(now: lastUpdated) } }
-        catch { loadMessages.append("Previous app activity couldn’t be restored. New activity is being recorded.") }
+        catch { loadMessages.append("Previous app activity couldn’t be restored, so its file was kept. New activity is being recorded.") }
         updateStorageMessages()
     }
 
