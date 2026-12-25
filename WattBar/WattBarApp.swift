@@ -57,7 +57,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
     private var cachedBatteryShowsPercent: Bool = true
 
     private lazy var dashboardModel = MenuDashboardModel()
-    private var currentReading: PowerReading = .unavailable
+    private var currentReading: PowerReading { dashboardModel.reading }
     private let sensorQueue = DispatchQueue(label: "com.wattbar.sensors", qos: .utility)
     private let activityMonitor = AppActivityMonitor()
     private var acquisitionGeneration = 0
@@ -190,7 +190,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
             center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 self?.isSleeping = true
                 self?.acquisitionGeneration += 1
+                self?.readGate.discardCurrentRead()
                 self?.dashboardModel.interrupt()
+                self?.updateDisplay() // Do not wake up showing the reading from before sleep.
                 self?.sensorQueue.async { [weak self] in self?.activityMonitor.breakContinuity() }
                 self?.timer?.invalidate()
                 self?.timer = nil
@@ -462,7 +464,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
                 let rereadOwed = self.readGate.finish()
                 defer { if rereadOwed { self.refreshReading() } }
                 guard !self.isSleeping, !self.isTerminating, generation == self.acquisitionGeneration else { return }
-                self.currentReading = reading
                 self.dashboardModel.record(reading, at: observedAt, maximumGap: maximumGap)
                 if let activity { self.dashboardModel.recordActivity(activity) }
                 self.updateDisplay()

@@ -148,7 +148,7 @@ final class SMC {
         let capacity = (info["CurrentCapacity"] as? NSNumber)?.doubleValue
         let maximum = (info["MaxCapacity"] as? NSNumber)?.doubleValue
         let percent: Double?
-        if let capacity, let maximum, maximum > 0 { percent = capacity / maximum * 100 }
+        if let capacity, let maximum, maximum > 0 { percent = capacity * 100 / maximum } // Exact for whole percentages.
         else { percent = nil }
         let charging = info["IsCharging"] as? Bool
         let external = info["ExternalConnected"] as? Bool

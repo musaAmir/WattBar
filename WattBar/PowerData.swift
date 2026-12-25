@@ -23,10 +23,13 @@ struct PowerReading {
         if let voltageMV, let currentMA, voltageMV.isFinite, voltageMV > 0, currentMA.isFinite {
             calculated = valid(voltageMV * abs(currentMA) / 1_000_000)
         } else { calculated = nil }
-        let batteryRate = battery.flatMap { valid(abs($0)) } ?? calculated
+        let measured = battery.flatMap { valid(abs($0)) }
+        let batteryRate = measured ?? calculated
         // Only estimate system draw when the registry confirms battery operation.
         let onBattery = externalPower == false && isCharging == false
-        let total = valid(system) ?? (onBattery ? batteryRate : nil)
+        // Positive registry current is left over from charging, so it is not what the Mac is drawing.
+        let drain = measured ?? ((currentMA ?? 0) <= 0 ? calculated : nil)
+        let total = valid(system) ?? (onBattery ? drain : nil)
         // Only use measured DC input. AdapterDetails.Watts is a rating, and PPBR is battery transfer.
         func validInput(_ watts: Double?) -> Float? {
             guard let watts, watts <= 1000 else { return nil } // Reject unsigned error sentinels.
@@ -35,7 +38,9 @@ struct PowerReading {
         let input = validInput(adapterWatts) ?? validInput(inputMilliwatts.map { $0 / 1000 })
         let batteryPercent = percent.flatMap { $0.isFinite ? Int(min(100, max(0, $0))) : nil }
         return PowerReading(systemTotal: total, batteryRate: batteryRate, batteryPercent: batteryPercent,
-                            isCharging: isCharging, isOnExternalPower: externalPower, adapterInput: input)
+                            // The charging flag can lag behind an unplug.
+                            isCharging: externalPower == false && isCharging == true ? false : isCharging,
+                            isOnExternalPower: externalPower, adapterInput: input)
     }
 
     static func hasBattery(installed: Bool?, maximumCapacity: Double?) -> Bool {
@@ -102,6 +107,11 @@ struct SensorReadGate {
         }
         if rereadIfBusy { rereadRequested = true }
         return false
+    }
+
+    /// The running read's result will be thrown away, so another is owed when it finishes.
+    mutating func discardCurrentRead() {
+        if inFlight { rereadRequested = true }
     }
 
     /// Returns whether another read is owed.
