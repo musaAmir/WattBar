@@ -182,6 +182,21 @@ final class SensorReadGateTests: XCTestCase {
         XCTAssertTrue(gate.begin())
         XCTAssertFalse(gate.finish())
     }
+    func testReadDiscardedBySleepIsReadAgainAfterWake() {
+        var gate = SensorReadGate()
+        XCTAssertTrue(gate.begin())
+        gate.discardCurrentRead()      // Sleep begins during the read.
+        XCTAssertFalse(gate.begin())   // Wake asks for a read while the old one is still running.
+        XCTAssertTrue(gate.finish())
+        XCTAssertTrue(gate.begin())
+        XCTAssertFalse(gate.finish())
+    }
+    func testSleepWithoutARunningReadOwesNothing() {
+        var gate = SensorReadGate()
+        gate.discardCurrentRead()
+        XCTAssertTrue(gate.begin())
+        XCTAssertFalse(gate.finish())
+    }
 }
 
 final class PowerHistoryTests: XCTestCase {
